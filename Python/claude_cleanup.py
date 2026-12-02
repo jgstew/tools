@@ -114,7 +114,10 @@ def _trash_root() -> Path:
     if sys.platform == "darwin":
         base = Path.home() / ".Trash"
     else:  # freedesktop trash location, good enough as a holding folder
-        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "Trash/files"
+        base = (
+            Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+            / "Trash/files"
+        )
     return base / f"claude-cleanup-{stamp}"
 
 
@@ -125,7 +128,8 @@ def _remove(path: Path, claude_dir: Path, trash: Path | None) -> None:
         else:
             path.unlink()
         return
-    dest = trash / path.relative_to(claude_dir)  # keep the layout, so it can be put back
+    # Keep the layout under the trash folder, so a session can be put back.
+    dest = trash / path.relative_to(claude_dir)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(dest))
 
@@ -139,13 +143,42 @@ def _fmt_size(n: int) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--days", type=int, default=35, help="keep sessions active within this many days (default 35)")
-    ap.add_argument("--claude-dir", type=Path, default=Path.home() / ".claude", help="Claude Code data folder (default ~/.claude)")
-    ap.add_argument("--apply", action="store_true", help="actually remove; without it this is a dry run")
-    ap.add_argument("--delete", action="store_true", help="with --apply, delete permanently instead of moving to the Trash")
-    ap.add_argument("--trash-dir", type=Path, help="folder to move removed sessions into (default: a dated folder in the Trash)")
-    ap.add_argument("-v", "--verbose", action="store_true", help="list every path, not just one line per session")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--days",
+        type=int,
+        default=35,
+        help="keep sessions active within this many days (default 35)",
+    )
+    ap.add_argument(
+        "--claude-dir",
+        type=Path,
+        default=Path.home() / ".claude",
+        help="Claude Code data folder (default ~/.claude)",
+    )
+    ap.add_argument(
+        "--apply",
+        action="store_true",
+        help="actually remove; without it this is a dry run",
+    )
+    ap.add_argument(
+        "--delete",
+        action="store_true",
+        help="with --apply, delete permanently instead of moving to the Trash",
+    )
+    ap.add_argument(
+        "--trash-dir",
+        type=Path,
+        help="folder to move removed sessions into (default: a dated folder in the Trash)",
+    )
+    ap.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="list every path, not just one line per session",
+    )
     args = ap.parse_args(argv)
 
     if args.days < 1:
@@ -159,15 +192,24 @@ def main(argv: list[str] | None = None) -> int:
 
     cutoff = time.time() - args.days * 86400
     sessions = find_sessions(claude_dir)
-    old = sorted((s for s in sessions.values() if s.newest_mtime < cutoff), key=lambda s: s.newest_mtime)
+    old = sorted(
+        (s for s in sessions.values() if s.newest_mtime < cutoff),
+        key=lambda s: s.newest_mtime,
+    )
     kept = len(sessions) - len(old)
     total = sum(s.size for s in old)
 
-    mode = "DRY RUN" if not args.apply else ("DELETING" if args.delete else "MOVING TO TRASH")
+    mode = (
+        "DRY RUN"
+        if not args.apply
+        else ("DELETING" if args.delete else "MOVING TO TRASH")
+    )
     print(f"{mode}: {claude_dir}, keeping sessions active in the last {args.days} days")
     for s in old:
         last = time.strftime("%Y-%m-%d", time.localtime(s.newest_mtime))
-        print(f"  {s.session_id}  last active {last}  {_fmt_size(s.size):>9}  {len(s.paths)} item(s)")
+        print(
+            f"  {s.session_id}  last active {last}  {_fmt_size(s.size):>9}  {len(s.paths)} item(s)"
+        )
         if args.verbose:
             for p in s.paths:
                 print(f"      {p.relative_to(claude_dir)}")
@@ -179,7 +221,11 @@ def main(argv: list[str] | None = None) -> int:
     if not old:
         return 0
 
-    trash = None if args.delete else (args.trash_dir.expanduser() if args.trash_dir else _trash_root())
+    trash = (
+        None
+        if args.delete
+        else (args.trash_dir.expanduser() if args.trash_dir else _trash_root())
+    )
     failures = 0
     for s in old:
         for p in s.paths:
@@ -191,7 +237,11 @@ def main(argv: list[str] | None = None) -> int:
                 failures += 1
                 print(f"  could not remove {p}: {exc}", file=sys.stderr)
     where = "permanently deleted" if trash is None else f"moved to {trash}"
-    print(f"Done: {len(old)} session(s) {where}" + (f", {failures} error(s)" if failures else "") + ".")
+    print(
+        f"Done: {len(old)} session(s) {where}"
+        + (f", {failures} error(s)" if failures else "")
+        + "."
+    )
     return 1 if failures else 0
 
 
