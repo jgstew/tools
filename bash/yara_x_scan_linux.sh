@@ -15,7 +15,8 @@
 #        yara_results_<host>_<time>.text      "path<TAB>product<TAB>version",
 #                                             one line per product in a file
 #
-#        product is php, node, electron, apache or mod_http2; an Electron
+#        product is php, node, electron, apache, mod_http2 or nginx (or
+#        freenginx, or an nginx fork's own name such as openresty); an Electron
 #        framework gets a node and an electron line. Files matched with no
 #        version string, e.g. Linux PHP extensions or Node addons, are
 #        listed with version "unknown". Files whose names aren't valid
@@ -25,7 +26,7 @@
 #
 # This script is not the source of truth for its embedded YARA rules or its
 # versions.awk filter: YARA/sync_rules.py copies them in from the rule files
-# under YARA/ (php/, node/, apache/, each with the header check from
+# under YARA/ (php/, node/, apache/, nginx/, each with the header check from
 # YARA/is_executable.yar) and YARA/versions.awk. Edit those, then run
 #   python3 YARA/sync_rules.py
 # (CI fails if a copy here is out of date). The rest of the script is edited
@@ -57,8 +58,8 @@
 #                   by default (except empty files); -x still applies
 #   -h              show this help
 #
-# Skipped by default (none of these can hold a likely host PHP, Node.js or
-# Apache install; each skip is reported while running, files over the size cap
+# Skipped by default (none of these can hold a likely host PHP, Node.js,
+# Apache or nginx install; each skip is reported while running, files over the size cap
 # and skipped mounts are listed in the log). To scan just one of these folders,
 # target it (e.g. -t /var/lib/docker) instead of using -A:
 #   - files of 512 MB or more: PHP builds are ~20 MB, the largest known
@@ -70,10 +71,10 @@
 #   - empty files
 #   - container storage: /var/lib/docker, /var/lib/containers,
 #     /var/lib/containerd, /var/lib/rancher, /var/lib/lxc, /var/lib/lxd,
-#     /var/snap/lxd, ~/.local/share/containers - PHP, Node or Apache inside
+#     /var/snap/lxd, ~/.local/share/containers - PHP, Node, Apache, nginx inside
 #     images isn't a host install and repeats once per image layer
 #   - snapshots: /.snapshots (snapper), /timeshift - full copies of the system
-#     that would repeat every distro PHP, Node and Apache
+#     that would repeat every distro PHP, Node, Apache and nginx
 # A skip whose folder contains TARGET_PATH is turned off automatically, and
 # none apply when TARGET_PATH is a single file.
 #
@@ -296,11 +297,12 @@ fi
 log "Unpacked $YR_VERSION"
 
 # ---- embedded YARA rule ---------------------------------------------------
-# PHP, Node.js and Apache install detection + version, in one rule file so all
-# are found in one scan. Copied from YARA/php/php_detect.yar,
-# YARA/node/node_detect.yar and YARA/apache/apache_detect.yar by
-# YARA/sync_rules.py - edit there, not here. The version is in the printed
-# strings ($ver, $pv, $rel, $electron, $_module_ver).
+# PHP, Node.js, Apache and nginx install detection + version, in one rule file
+# so all are found in one scan. Copied from YARA/php/php_detect.yar,
+# YARA/node/node_detect.yar, YARA/apache/apache_detect.yar and
+# YARA/nginx/nginx_detect.yar by YARA/sync_rules.py - edit there, not here.
+# The version is in the printed strings ($ver, $pv, $rel, $electron,
+# $_module_ver, $fork).
 RULE_FILE="${WORK_DIR}/embedded_rule.yar"
 cat > "$RULE_FILE" <<'YARA_RULE'
 /*
@@ -645,6 +647,140 @@ rule Apache_HTTP2_Module
     Apache_Detect_IsExecutable and
     ($module_identity or $module_log)
 }
+
+/*
+  nginx detection + version, all OSes (Linux ELF, Windows PE, macOS Mach-O).
+
+  nginx has no version metadata outside its own strings (no package-manager
+  data inside the file, no PE version resource on Windows), but every build
+  compiles its version into the "nginx -v" banner, "nginx version: "
+  NGINX_VER_BUILD, so it is read from there. Run with `yara -s` (or
+  `yr scan -s`) to print the matched version text.
+
+  Rules:
+    Nginx_Runtime_Version - nginx or freenginx; $ver holds the exact version
+                            and any build suffix (nginx/1.24.0 (Ubuntu))
+    Nginx_Fork_Version    - builds that rename NGINX_VER: OpenResty
+                            (openresty/1.31.9.1), Tengine, Angie, or a custom
+                            server name; $fork holds the name and its version
+    Nginx_Binary_Broad    - catch-all: any nginx main binary, including one
+                            whose banner was patched out
+
+  Dynamic modules (ngx_*_module.so) are not reported: they carry the module
+  signature but no version string, and the nginx binary that loads them is
+  found anyway.
+
+  No modules are imported so the rules also work in embedded YARA engines
+  (osquery, EDRs) that are built without the pe/elf/macho modules.
+
+  See README.md for tested samples.
+*/
+
+// Condition copied from is_executable.yar by sync_rules.py - edit it there
+private rule Nginx_Detect_IsExecutable
+{
+  condition:
+    // ELF executable (2) or shared object (3, also PIE executables); e_type is
+    // in the byte order given by EI_DATA (1 = little, 2 = big endian)
+    (uint32(0) == 0x464C457F and
+      ((uint8(5) == 1 and (uint16(16) == 2 or uint16(16) == 3)) or
+       (uint8(5) == 2 and (uint16be(16) == 2 or uint16be(16) == 3))))
+    // PE: MZ header whose e_lfanew (0x3C) points at "PE\0\0"
+    or (uint16(0) == 0x5A4D and uint32(uint32(0x3C)) == 0x00004550)
+    // Mach-O 32/64 execute (2), dylib (6) or bundle (8, e.g. PHP extensions)
+    or ((uint32(0) == 0xFEEDFACE or uint32(0) == 0xFEEDFACF) and
+        (uint32(12) == 2 or uint32(12) == 6 or uint32(12) == 8))
+    // same, byte-swapped (big-endian) Mach-O
+    or ((uint32(0) == 0xCEFAEDFE or uint32(0) == 0xCFFAEDFE) and
+        (uint32be(12) == 2 or uint32be(12) == 6 or uint32be(12) == 8))
+    // Mach-O universal (CAFEBABE) with 1-19 architectures whose first slice
+    // passes the thin Mach-O check above, so universal static libraries (.a),
+    // object files and dSYMs are rejected. Java .class files also start with
+    // CAFEBABE, but bytes 4-7 hold their class version (major >= 45), not an
+    // architecture count. The header is big-endian; the first slice's offset
+    // is at 16 (fat_arch.offset).
+    or (uint32(0) == 0xBEBAFECA and uint32be(4) > 0 and uint32be(4) < 20 and
+        (((uint32(uint32be(16)) == 0xFEEDFACE or uint32(uint32be(16)) == 0xFEEDFACF) and
+          (uint32(uint32be(16) + 12) == 2 or uint32(uint32be(16) + 12) == 6 or
+           uint32(uint32be(16) + 12) == 8)) or
+         ((uint32(uint32be(16)) == 0xCEFAEDFE or uint32(uint32be(16)) == 0xCFFAEDFE) and
+          (uint32be(uint32be(16) + 12) == 2 or uint32be(uint32be(16) + 12) == 6 or
+           uint32be(uint32be(16) + 12) == 8))))
+    // same for the rare 64-bit universal header (CAFEBABF): fat_arch_64.offset
+    // is 8 bytes at 16; slices sit well below 4 GB, so its low half (20) is used
+    or (uint32(0) == 0xBFBAFECA and uint32be(4) > 0 and uint32be(4) < 20 and
+        (((uint32(uint32be(20)) == 0xFEEDFACE or uint32(uint32be(20)) == 0xFEEDFACF) and
+          (uint32(uint32be(20) + 12) == 2 or uint32(uint32be(20) + 12) == 6 or
+           uint32(uint32be(20) + 12) == 8)) or
+         ((uint32(uint32be(20)) == 0xCEFAEDFE or uint32(uint32be(20)) == 0xCFFAEDFE) and
+          (uint32be(uint32be(20) + 12) == 2 or uint32be(uint32be(20) + 12) == 6 or
+           uint32be(uint32be(20) + 12) == 8))))
+}
+
+rule Nginx_Runtime_Version
+{
+  meta:
+    description = "nginx (or freenginx) main binary; $ver = exact version, with any distro build suffix"
+    confidence = "high"
+  strings:
+    // The "nginx -v" banner: "nginx version: " NGINX_VER_BUILD, i.e.
+    // NGINX_VER ("nginx/" NGINX_VERSION) plus " (" NGX_BUILD ")" when the
+    // build sets one, as Ubuntu does ("nginx/1.24.0 (Ubuntu)"). One literal in
+    // every build checked, 1.14 through 1.31, on all three OSes. "Server: "
+    // NGINX_VER and the error page footer hold the same version but not the
+    // banner prefix, so they would add nothing.
+    $ver = /nginx version: (nginx|freenginx)\/[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}( \([0-9A-Za-z .+~_:\/-]{1,40}\))?/
+    // Main-binary only, never in a dynamic module: the "nginx -V" line, there
+    // in every version
+    $conf = "configure arguments: "
+    // NGX_MODULE_SIGNATURE: pointer, sig_atomic_t and time_t sizes, then one
+    // flag per build feature (8,4,8,0000111111010111001111111111111110; 4,4,4,...
+    // in the 32-bit Windows build). In every binary and dynamic module since
+    // 1.9.11.
+    $sig = /[48],[48],[48],[01]{20,48}/
+  condition:
+    // $conf keeps this working for nginx older than 1.9.11 (no $sig) and $sig
+    // for a build with a trimmed -V; either one confirms the banner is nginx's
+    Nginx_Detect_IsExecutable and $ver and ($conf or $sig)
+}
+
+rule Nginx_Fork_Version
+{
+  meta:
+    description = "nginx-based server with its own NGINX_VER (OpenResty, Tengine, Angie, custom); $fork = name/version"
+    confidence = "high"
+  strings:
+    // "<prog> version: <NAME>/<version>": OpenResty keeps the nginx prefix
+    // ("nginx version: openresty/1.31.9.1"); Tengine and Angie are expected to
+    // print their own name in both places. The version is the fork's own:
+    // OpenResty's is the nginx core version plus its own release digit.
+    // Starts at " version: ", not at <prog>: an optional leading word would
+    // match again at every letter of it (nginx, ginx, inx, ...).
+    $fork = / version: [A-Za-z][0-9A-Za-z_.-]{0,30}\/[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}[0-9A-Za-z.+~_-]{0,20}/
+    $conf = "configure arguments: "
+    $sig  = /[48],[48],[48],[01]{20,48}/
+  condition:
+    // Both nginx markers: a fork's banner is a generic shape, so it only counts
+    // in a binary that is unmistakably nginx. Plain nginx is left to
+    // Nginx_Runtime_Version, so a file never gets two version lines.
+    Nginx_Detect_IsExecutable and $fork and $conf and $sig and
+    not Nginx_Runtime_Version
+}
+
+rule Nginx_Binary_Broad
+{
+  meta:
+    description = "Broad catch-all: nginx (or nginx-based) main binary, with or without a readable version"
+    confidence = "medium"
+  strings:
+    $conf  = "configure arguments: "
+    // NGX_CONF_PATH, "conf/nginx.conf" by default; distros set /etc/nginx/nginx.conf
+    $nconf = "nginx.conf"
+    $sig   = /[48],[48],[48],[01]{20,48}/
+  condition:
+    // $sig says nginx; $conf / $nconf say main binary rather than a module
+    Nginx_Detect_IsExecutable and $sig and ($conf or $nconf)
+}
 YARA_RULE
 
 # ---- embedded version extractor (text format) -----------------------------
@@ -652,34 +788,42 @@ YARA_RULE
 VERSIONS_AWK="${WORK_DIR}/versions.awk"
 cat > "$VERSIONS_AWK" <<'AWK_SCRIPT'
 # Turn `yara -s` / `yr scan -s` output of php/php_detect.yar,
-# node/node_detect.yar and apache/apache_detect.yar into
-# "path<TAB>product<TAB>version", one line per product found in a file
-# (product: php, node, electron, apache or mod_http2):
-#   yr scan -s -r php/php_detect.yar node/node_detect.yar apache/apache_detect.yar /opt 2>/dev/null | awk -f versions.awk | sort -u
+# node/node_detect.yar, apache/apache_detect.yar and nginx/nginx_detect.yar
+# into "path<TAB>product<TAB>version", one line per product found in a file
+# (product: php, node, electron, apache, mod_http2, nginx, freenginx, or an
+# nginx fork's own name such as openresty):
+#   yr scan -s -r php/php_detect.yar node/node_detect.yar apache/apache_detect.yar nginx/nginx_detect.yar /opt 2>/dev/null | awk -f versions.awk | sort -u
 # Handles paths with spaces and the UTF-16 ProductVersion match ($pv), which
 # yara prints with escaped NULs (8\x00.\x002\x00...). Matched files with no
 # version string (e.g. Linux PHP extensions, Node addons) get "unknown".
 # Versions: php from $ver / $pv; node from $ver (node.js/v...), or from $rel
 # (the release URL) when no $ver matched; electron from $electron, so an
 # Electron framework gets a node and an electron line; apache from $ver
-# (Apache/...); mod_http2 from $_module_ver (a candidate, see apache_detect.yar).
+# (Apache/...); mod_http2 from $_module_ver (a candidate, see apache_detect.yar);
+# nginx from $ver (nginx version: nginx/...; freenginx/... is product
+# freenginx); a fork from $fork (" version: openresty/1.31.9.1" is product
+# openresty), with no extra "nginx unknown" line for that file.
 
 # rule line: "<RULE> <path>", or with yr --print-meta "<RULE> [meta...] <path>"
-/^(PHP|Node|Apache)_/ {
-  prod = /^PHP_/ ? "php" : /^Node_/ ? "node" : /^Apache_HTTP2_/ ? "mod_http2" : "apache"
+/^(PHP|Node|Apache|Nginx)_/ {
+  prod = /^PHP_/ ? "php" : /^Node_/ ? "node" : /^Apache_HTTP2_/ ? "mod_http2" : /^Nginx_/ ? "nginx" : "apache"
   file = $0; sub(/^[^ ]+ /, "", file); sub(/^\[[^]]*\] /, "", file); seen[file SUBSEP prod] = 1; next
 }
 
 # string line: "0xOFFSET:$id: <matched text>"
-/:\$(ver|pv|rel|electron|_module_ver): / {
+/:\$(ver|pv|rel|electron|_module_ver|fork): / {
   v = $0; gsub(/\\x00/, "", v)
   id = v; sub(/: .*/, "", id); sub(/.*\$/, "", id)
   sub(/^[^ ]+ /, "", v)
+  # nginx-based products named in the banner: "<name>/<version>"
+  p = prod
+  if (id == "fork") { sub(/^ version: /, "", v); p = tolower(v); sub(/\/.*/, "", p); sub(/^[^\/]*\//, "", v) }
+  else if (prod == "nginx" && v ~ /freenginx\//) p = "freenginx"
   if (!match(v, /[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+~_-]*/)) next
   v = substr(v, RSTART, RLENGTH)
   if (id == "electron") print file "\telectron\t" v
   else if (id == "rel") rel[file SUBSEP prod SUBSEP v] = 1
-  else { print file "\t" prod "\t" v; versioned[file SUBSEP prod] = 1 }
+  else { print file "\t" p "\t" v; versioned[file SUBSEP prod] = 1 }
 }
 
 END {

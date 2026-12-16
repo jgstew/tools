@@ -1,7 +1,7 @@
 ---
 name: test_yara_x_scan_scripts
 
-# Smoke tests for the three YARA-X PHP, Node.js and Apache scan scripts. Each
+# Smoke tests for the three YARA-X PHP, Node.js, Apache and nginx scan scripts. Each
 # job plants a real PHP runtime, an official Node.js build and decoys in a
 # folder, scans that folder at the default (1 thread) and with 2 threads, and
 # checks the "path<TAB>product<TAB>version" summary - what is reported and what isn't:
@@ -18,6 +18,9 @@ name: test_yara_x_scan_scripts
 #              copy with their exact version, and mod_http2.so as mod_http2;
 #              mod_ssl.so and (Linux) mod_proxy_http2.so and mod_security2.so
 #              are not reported
+#   found:     (Linux, Windows) the distro / nginx.org nginx and a renamed copy
+#              with their exact version; (Linux) the ngx_stream_module dynamic
+#              module is not reported
 #   not found: a copy in an excluded folder (-x / -ExcludePath), a copy with a
 #              skipped extension (.zip, and .png with a newline in the name), an
 #              empty file, and a php_version.h text file
@@ -68,11 +71,11 @@ jobs:
             "https://github.com/VirusTotal/yara-x/releases/download/v${YARAX_VERSION}/$asset"
           echo "$SHA256_X86_64  $RUNNER_TEMP/$asset" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
-          for r in YARA/*.yar YARA/php/*.yar YARA/node/*.yar YARA/apache/*.yar; do
+          for r in YARA/*.yar YARA/php/*.yar YARA/node/*.yar YARA/apache/*.yar YARA/java/*.yar YARA/nginx/*.yar; do
             echo "compile $r"; "$RUNNER_TEMP/yr" compile -o /dev/null "$r"
           done
           # README: the rule files can be loaded together (no rule name collisions)
-          "$RUNNER_TEMP/yr" compile -o /dev/null YARA/*.yar YARA/php/*.yar YARA/node/*.yar YARA/apache/*.yar
+          "$RUNNER_TEMP/yr" compile -o /dev/null YARA/*.yar YARA/php/*.yar YARA/node/*.yar YARA/apache/*.yar YARA/java/*.yar YARA/nginx/*.yar
 
   linux:
     runs-on: ubuntu-24.04
@@ -94,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install distro PHP and Apache (real, unpacked ELF binaries)
+      - name: Install distro PHP, Apache and nginx (real, unpacked ELF binaries)
         run: |
           # Install from the runner's package list first, and update it only if
           # that fails: the list can be stale, and a superseded .deb then 404s.
@@ -104,6 +107,12 @@ jobs:
           echo "PHP_EXPECT=$(php -r 'echo PHP_VERSION;')" >> "$GITHUB_ENV"
           # "Server version: Apache/2.4.58 (Ubuntu)" -> 2.4.58
           echo "APACHE_EXPECT=$(/usr/sbin/apache2 -v | sed -n 's|^Server version: Apache/\([0-9.]*\).*|\1|p')" >> "$GITHUB_ENV"
+          # nginx: unpacked from the distro .debs, not installed, so no service
+          # starts; "1.24.0-2ubuntu7.5" -> 1.24.0
+          mkdir -p "$RUNNER_TEMP/nginx-deb" && cd "$RUNNER_TEMP/nginx-deb"
+          apt-get download nginx libnginx-mod-stream || { sudo apt-get update -qq && apt-get download nginx libnginx-mod-stream; }
+          for d in ./*.deb; do dpkg-deb -x "$d" "$RUNNER_TEMP/nginx-root"; done
+          echo "NGINX_EXPECT=$(dpkg-deb -f ./nginx_*.deb Version | sed 's/-.*//')" >> "$GITHUB_ENV"
 
       - name: Plant fixtures
         run: |
@@ -146,6 +155,12 @@ jobs:
           cp /usr/sbin/apache2 "$F/renamed/httpd-alt"
           cp /usr/lib/apache2/modules/mod_http2.so /usr/lib/apache2/modules/mod_ssl.so \
             /usr/lib/apache2/modules/mod_proxy_http2.so /usr/lib/apache2/modules/mod_security2.so "$F/apache/"
+          # nginx: the distro binary, a renamed copy, and a dynamic module that
+          # must not be reported (it has the nginx module signature, no version)
+          mkdir -p "$F/nginx"
+          cp "$RUNNER_TEMP/nginx-root/usr/sbin/nginx" "$F/nginx/nginx"
+          cp "$RUNNER_TEMP/nginx-root/usr/sbin/nginx" "$F/renamed/proxyd"
+          cp "$RUNNER_TEMP/nginx-root/usr/lib/nginx/modules/ngx_stream_module.so" "$F/nginx/"
 
       - name: Scan and check (1 thread default, then -T 2)
         run: |
@@ -180,6 +195,12 @@ jobs:
             [ "$(grep -c "^$RF/apache/mod_http2.so	" "$results")" -eq 1 ] &&
               grep -qE "^$RF/apache/mod_http2.so	mod_http2	2\.[0-9]+\.[0-9]+$" "$results" || { echo "::error::mod_http2.so not reported as just mod_http2 <version>"; exit 1; }
             if grep -E "^$RF/apache/mod_(ssl|proxy_http2|security2)\.so	" "$results"; then echo "::error::mod_ssl / mod_proxy_http2 / mod_security2 reported"; exit 1; fi
+            [ -n "$NGINX_EXPECT" ] || { echo "::error::NGINX_EXPECT not set"; exit 1; }
+            for p in nginx/nginx renamed/proxyd; do
+              [ "$(grep -c "^$RF/$p	" "$results")" -eq 1 ] &&
+                grep -qx "$RF/$p	nginx	$NGINX_EXPECT" "$results" || { echo "::error::$p not reported as just nginx $NGINX_EXPECT"; exit 1; }
+            done
+            if grep "^$RF/nginx/ngx_stream_module\.so	" "$results"; then echo "::error::ngx_stream_module.so reported"; exit 1; fi
             # the addon decoys: exactly one line each, with no version
             for a in addon.node legacy.node; do
               [ "$(grep -c "^$RF/addon/$a	" "$results")" -eq 1 ] &&
@@ -319,6 +340,11 @@ jobs:
       ELECTRON_EXPECT: 44.7.0
       # the Node.js embedded in Electron 44.7.0 (node.js/v... in the binary)
       ELECTRON_NODE_EXPECT: 24.21.0
+      # Official build; nginx.org publishes PGP signatures, not checksums, so
+      # this SHA256 is of the zip as downloaded from nginx.org
+      NGINX_URL: https://nginx.org/download/nginx-1.30.9.zip
+      NGINX_SHA256: db2abd0f1a9fcee92a07ecaeb929a721fe40efe1171ea8cecb3317297791559a
+      NGINX_EXPECT: 1.30.9
     defaults:
       run:
         shell: powershell
@@ -387,6 +413,16 @@ jobs:
           Write-Stage 'Electron: extract electron.exe'
           New-Item -ItemType Directory -Force -Path "$F\electron" | Out-Null
           Expand-ZipEntry $electronZip 'electron.exe' "$F\electron\electron.exe"
+          # nginx: the official nginx.exe and a renamed copy
+          Write-Stage 'nginx: download'
+          $nginxZip = Join-Path $env:RUNNER_TEMP 'nginx.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri $env:NGINX_URL -OutFile $nginxZip
+          $hash = (Get-FileHash -Algorithm SHA256 $nginxZip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:NGINX_SHA256) { throw "nginx zip SHA256 mismatch: $hash" }
+          Write-Stage 'nginx: extract nginx.exe'
+          New-Item -ItemType Directory -Force -Path "$F\nginx" | Out-Null
+          Expand-ZipEntry $nginxZip 'nginx.exe' "$F\nginx\nginx.exe"
+          Copy-Item "$F\nginx\nginx.exe" "$F\renamed\proxyd.exe"
           Write-Stage 'done'
 
       - name: Scan and check (1 thread default, then -Threads 2)
@@ -426,6 +462,10 @@ jobs:
                 $electron -cnotcontains "$F\electron\electron.exe`tnode`t$env:ELECTRON_NODE_EXPECT" -or
                 $electron -cnotcontains "$F\electron\electron.exe`telectron`t$env:ELECTRON_EXPECT") {
               throw "electron.exe not reported as just node $env:ELECTRON_NODE_EXPECT and electron $env:ELECTRON_EXPECT: $($electron -join '; ')"
+            }
+            foreach ($p in 'nginx\nginx.exe', 'renamed\proxyd.exe') {
+              $hit = @($lines | Where-Object { $_.StartsWith("$F\$p`t") })
+              if ($hit.Count -ne 1 -or $hit[0] -cne "$F\$p`tnginx`t$env:NGINX_EXPECT") { throw "$p not reported as just nginx $env:NGINX_EXPECT: $($hit -join '; ')" }
             }
             $bad = @($lines | Where-Object { $_ -like "$F\excluded\*" -or $_ -like "$F\decoys\*" })
             if ($bad.Count) { throw "excluded or decoy file reported: $($bad -join '; ')" }
