@@ -4,11 +4,13 @@
     is_executable.yar   -> PHP_Detect_IsExecutable in php/php_detect.yar
                         -> Node_Detect_IsExecutable in node/node_detect.yar
                         -> Apache_Detect_IsExecutable in apache/apache_detect.yar
+                        -> Nginx_Detect_IsExecutable in nginx/nginx_detect.yar
                         -> PHP_Branch_IsExecutable in php/php_version_branches.yar
                            (regenerated with php/gen_php_branches.py)
     php/php_detect.yar  -> the embedded rules in the three scan scripts: the
-    node/node_detect.yar   three files in this order as one rule file (one
+    node/node_detect.yar   four files in this order as one rule file (one
     apache/apache_detect.yar   scan pass)
+    nginx/nginx_detect.yar
     versions.awk        -> the embedded version extractor in the bash scan scripts
 
 Edit only the sources on the left, then run this. The scan scripts stay
@@ -33,6 +35,7 @@ TOOLS_DIR = HERE.parent
 PHP_DETECT = HERE / "php" / "php_detect.yar"
 NODE_DETECT = HERE / "node" / "node_detect.yar"
 APACHE_DETECT = HERE / "apache" / "apache_detect.yar"
+NGINX_DETECT = HERE / "nginx" / "nginx_detect.yar"
 BRANCHES = HERE / "php" / "php_version_branches.yar"
 VERSIONS_AWK = HERE / "versions.awk"
 
@@ -58,11 +61,15 @@ IS_EXECUTABLE_COPIES = [
         APACHE_DETECT,
         r"(private rule Apache_Detect_IsExecutable\n\{\n  condition:\n)(.*?)(\n\})",
     ),
+    (
+        NGINX_DETECT,
+        r"(private rule Nginx_Detect_IsExecutable\n\{\n  condition:\n)(.*?)(\n\})",
+    ),
 ]
 
-# Every scan script embeds the rule files as one rule file, so PHP, Node and
-# Apache are found in a single scan
-RULES = [PHP_DETECT, NODE_DETECT, APACHE_DETECT]
+# Every scan script embeds the rule files as one rule file, so PHP, Node,
+# Apache and nginx are found in a single scan
+RULES = [PHP_DETECT, NODE_DETECT, APACHE_DETECT, NGINX_DETECT]
 
 # (file, pattern around the embedded copy, sources of the copy)
 EMBEDS = [
