@@ -6,9 +6,12 @@
 
     uv run rhubarb_bunch_3d.py [output_dir]   (default: ./out)
 
-A layered relief: a big leaf with a curled-over edge,
-smaller leaves behind it, and crossed stalks. A hole through the top of the
-big leaf lets it hang as an ornament.
+A layered relief. Two big leaves in the middle are seen from behind, curving
+away from the thin gap between them; the fronts of the same leaves show as a
+ruffled border around their backs. Smaller leaves sit behind them, above a
+bundle of crossed stalks. A hole near the top lets it hang as an ornament.
+
+Backs of leaves have raised veins and fronts have sunken ones, as on real ones.
 
 Writes two STLs (units: mm), each flat on the bed and support-free:
   rhubarb_bunch_red.stl    - stalks and main veins, in one piece
@@ -37,6 +40,7 @@ GRID = 0.2  # surface resolution
 # Shapes are drawn in pixels: x to the right, y down.
 ORIGIN = (780, 1000)
 
+# The two middle leaves, drawn as one outline that GAP then splits.
 BIG_LEAF = [
     (628, 138),
     (662, 178),
@@ -95,8 +99,8 @@ BIG_LEAF = [
     (525, 235),
     (580, 190),
 ]
-# The part of the big leaf inside its curled-over edge.
-BIG_FACE = [
+# The backs of the two middle leaves; the rest of BIG_LEAF is their fronts.
+BIG_BACK = [
     (752, 300),
     (700, 322),
     (645, 360),
@@ -133,6 +137,24 @@ BIG_FACE = [
     (845, 385),
     (800, 392),
     (776, 410),
+]
+# The open gap between the two middle leaves.
+GAP = [
+    (788, 330),
+    (797, 400),
+    (808, 480),
+    (812, 570),
+    (811, 660),
+    (805, 740),
+    (799, 805),
+    (793, 832),
+    (787, 805),
+    (780, 740),
+    (776, 660),
+    (776, 570),
+    (771, 480),
+    (767, 400),
+    (772, 340),
 ]
 LEFT_LEAF = [
     (122, 518),
@@ -204,24 +226,24 @@ RIGHT_LEAF = [
 # Red strokes: points, then widths (px) and heights (mm) spread along them.
 VEINS = [
     (
-        [(790, 850), (742, 740), (680, 620), (650, 500), (612, 435)],
+        [(792, 905), (762, 830), (724, 735), (674, 620), (648, 500), (612, 435)],
         [38, 30, 14],
-        [3.0, 2.6],
+        [3.6, 2.9],
     ),
     (
-        [(790, 900), (720, 800), (640, 715), (550, 625), (498, 600)],
+        [(790, 925), (715, 812), (640, 715), (550, 625), (498, 600)],
         [38, 30, 14],
-        [3.0, 2.6],
+        [3.6, 2.9],
     ),
-    ([(790, 945), (700, 862), (590, 800), (478, 766)], [38, 30, 14], [3.0, 2.6]),
-    ([(790, 990), (700, 920), (610, 878), (485, 860)], [38, 30, 14], [3.0, 2.6]),
+    ([(790, 945), (700, 862), (590, 800), (478, 766)], [38, 30, 14], [3.6, 2.9]),
+    ([(790, 990), (700, 920), (610, 878), (485, 860)], [38, 30, 14], [3.6, 2.9]),
     (
-        [(796, 860), (838, 740), (866, 630), (905, 540), (902, 470)],
+        [(792, 905), (824, 830), (852, 735), (874, 630), (908, 540), (902, 470)],
         [38, 30, 14],
-        [3.0, 2.6],
+        [3.6, 2.9],
     ),
-    ([(796, 910), (862, 800), (920, 725), (980, 688)], [38, 30, 14], [3.0, 2.6]),
-    ([(796, 965), (870, 900), (930, 865), (980, 848)], [38, 30, 14], [3.0, 2.6]),
+    ([(796, 930), (868, 812), (920, 725), (980, 688)], [38, 30, 14], [3.6, 2.9]),
+    ([(796, 965), (870, 900), (930, 865), (980, 848)], [38, 30, 14], [3.6, 2.9]),
 ]
 # Back to front; each one visibly crosses over those before it.
 STALKS = [
@@ -257,7 +279,7 @@ STALKS = [
         [40, 52, 62, 66, 60, 42, 8],
         [4.4],
     ),
-    # The front stalk carries on as the midrib of the big leaf.
+    # The front stalk ends where the veins of both middle leaves branch off.
     (
         [
             (866, 1816),
@@ -268,40 +290,53 @@ STALKS = [
             (806, 1260),
             (788, 1140),
             (790, 1000),
-            (794, 820),
-            (796, 660),
-            (791, 520),
-            (786, 430),
+            (792, 890),
         ],
-        [54, 54, 54, 54, 54, 54, 56, 56, 46, 36, 28, 16],
-        [5.2, 5.2, 5.2, 5.2, 4.0, 3.4, 2.8],
+        [54, 54, 54, 54, 54, 54, 54, 52, 44],
+        [5.2, 5.2, 5.2, 5.2, 3.9],
     ),
 ]
 
-# Thin veins, engraved into the green.
-FACE_LINES = [
+# Thin veins: raised on the backs of leaves, engraved on their fronts.
+BACK_LINES = [
     [(712, 670), (748, 560), (742, 460), (690, 385)],
     [(650, 500), (668, 450), (655, 415)],
     [(640, 715), (560, 690), (480, 672)],
     [(590, 800), (530, 822), (470, 818)],
     [(610, 880), (570, 905), (510, 905)],
-    [(838, 740), (832, 620), (850, 500), (868, 430)],
+    [(852, 735), (838, 620), (846, 500), (866, 430)],
     [(885, 585), (935, 575), (955, 600)],
     [(862, 800), (920, 790), (955, 765)],
     [(850, 955), (910, 940), (960, 905)],
 ]
-SIDE_LINES = [
-    [(128, 535), (180, 640), (240, 745), (330, 835)],
-    [(212, 695), (185, 690), (135, 640)],
-    [(240, 745), (252, 670), (240, 600)],
-    [(275, 785), (215, 790), (160, 775)],
+RIGHT_LINES = [
     [(960, 1050), (1050, 1035), (1130, 1070), (1205, 1130)],
     [(1000, 1040), (1080, 990), (1135, 920), (1165, 830)],
     [(1090, 975), (1140, 980), (1190, 960)],
     [(1080, 1045), (1105, 1110), (1105, 1190)],
+]
+FRONT_LINES = [
+    # Far left leaf.
+    [(128, 535), (180, 640), (240, 745), (330, 835)],
+    [(212, 695), (185, 690), (135, 640)],
+    [(240, 745), (252, 670), (240, 600)],
+    [(275, 785), (215, 790), (160, 775)],
+    # Low left leaf.
     [(400, 1085), (350, 1030), (280, 960)],
     [(400, 1085), (370, 1125), (350, 1150)],
     [(500, 1105), (450, 1160), (450, 1225)],
+    # Fronts of the two middle leaves.
+    [(630, 165), (634, 240), (645, 325)],
+    [(640, 290), (590, 260), (550, 262)],
+    [(540, 420), (510, 400), (480, 398)],
+    [(470, 590), (430, 560), (390, 565)],
+    [(425, 720), (385, 700), (345, 715)],
+    [(425, 840), (380, 840), (335, 870)],
+    [(500, 950), (470, 985), (430, 1000)],
+    [(885, 400), (900, 370), (890, 335)],
+    [(960, 520), (985, 480), (985, 430)],
+    [(1018, 660), (1045, 640), (1055, 610)],
+    [(1020, 800), (1055, 800), (1085, 790)],
 ]
 
 
@@ -418,39 +453,45 @@ def make_red():
 
 
 def make_green(red_outline):
-    big, face = blob(BIG_LEAF), blob(BIG_FACE)
-    face = face.intersection(big.buffer(-0.8))
-    sides = [blob(p) for p in (LEFT_LEAF, LOW_LEAF, RIGHT_LEAF)]
-    outline = shapely.union_all([big, *sides]).buffer(0.4).buffer(-0.8).buffer(0.4)
+    big, gap = blob(BIG_LEAF), blob(GAP)
+    back = blob(BIG_BACK).intersection(big.buffer(-0.8)).difference(gap)
+    big = big.difference(gap)
+    right = blob(RIGHT_LEAF)
+    leaves = shapely.union_all([big, blob(LEFT_LEAF), blob(LOW_LEAF), right])
+    outline = leaves.buffer(0.4).buffer(-0.8).buffer(0.4).difference(gap)
     grid = Grid(outline.bounds)
     x, y = grid.x, grid.y
-    red, ink = grid.dist(red_outline), grid.dist(curves(FACE_LINES))
+    red, to_gap = grid.dist(red_outline), grid.dist(gap)
+    sunken = grid.dist(curves(FRONT_LINES))
+    raised = grid.dist(curves(RIGHT_LINES))
     crinkle = np.sin(1.3 * x + 1.4 * np.sin(0.7 * y)) * np.sin(
         1.2 * y + 1.2 * np.sin(0.8 * x)
     )
 
-    # Leaves behind: low, puffed up between their veins.
-    side_ink = grid.dist(curves(SIDE_LINES))
-    near = np.minimum(red, side_ink)
-    side = 2.1 + 1.0 * bulge(near, 3) + 0.12 * crinkle - 0.4 * groove(side_ink, 0.45)
+    # Leaves at the sides, lowest: left ones from the front, right one from behind.
+    front = 2.1 + 0.9 * bulge(np.minimum(red, sunken), 3) - 0.4 * groove(sunken, 0.45)
+    behind = 2.0 + 0.7 * bulge(raised, 3) + 0.7 * groove(raised, 0.5)
+    side = np.where(grid.dist(right) == 0, behind, front) + 0.12 * crinkle
     side = 1.5 + (side - 1.5) * bulge(grid.dist(outline.exterior), 1.4)
     side -= 0.7 * groove(grid.dist(big), 0.8)
 
-    # Big leaf: puffed panels between the veins...
-    near = np.minimum(red, ink)
-    panel = 2.9 + 1.2 * bulge(near, 3.2) + 0.12 * crinkle - 0.45 * groove(ink, 0.4)
-    panel -= 0.9 * groove(grid.dist(face.exterior), 0.7)
-    # ...inside a rolled-over edge with ruffles running across it.
+    # Fronts of the middle leaves: ruffled, rising outward from under the backs.
     along = shapely.line_locate_point(big.exterior, grid.pts)
-    roll = np.minimum(grid.dist(big.exterior), grid.dist(face))
-    edge = (
-        2.7
-        + 2.3 * bulge(roll, 2.2)
-        + 0.35 * np.sin(2 * np.pi * along / 5.5) * bulge(roll, 2.2)
-    )
+    outward = bulge(grid.dist(back), 4)
+    border = 2.4 + 1.0 * outward + 0.35 * outward * np.sin(2 * np.pi * along / 5.5)
+    border -= 0.4 * groove(sunken, 0.45)
+    border = 1.9 + (border - 1.9) * bulge(grid.dist(big.exterior), 1.4)
+
+    # Backs of the middle leaves, highest: they round over at the border and
+    # curve down into the gap.
+    ribs = grid.dist(curves(BACK_LINES))
+    panel = 3.3 + 0.9 * bulge(np.minimum(red, ribs), 3.2) + 0.12 * crinkle
+    panel += 0.6 * groove(ribs, 0.5)
+    panel = 3.0 + (panel - 3.0) * bulge(grid.dist(back.exterior), 1.2)
+    panel -= 1.2 * (1 - bulge(to_gap, 2.0))
 
     top = np.where(
-        grid.dist(face) == 0, panel, np.where(grid.dist(big) == 0, edge, side)
+        grid.dist(back) == 0, panel, np.where(grid.dist(big) == 0, border, side)
     )
     top = np.maximum(top, FLOOR + 0.3)
 
