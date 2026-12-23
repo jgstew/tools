@@ -21,7 +21,11 @@ APPLICATION = "BambuStudio-02.00.00.95"
 
 # Names of presets that come with Bambu Studio, for a Bambu Lab P1S.
 PRINTER = "Bambu Lab P1S 0.4 nozzle"
-PROCESS = "0.20mm Standard @BBL X1C"  # also the default for the P1S
+PROCESSES = {  # by layer height in mm; the X1C ones are also for the P1S
+    0.2: "0.20mm Standard @BBL X1C",
+    0.12: "0.12mm High Quality @BBL X1C",
+}
+FIRST_LAYER = 0.2  # mm, in all of these
 FILAMENT = "Bambu PLA Basic @BBL P1S 0.4 nozzle"
 PLATE = "Textured PEI Plate"
 PLATE_CENTER = (128, 128)  # mm
@@ -29,6 +33,11 @@ PLATE_CENTER = (128, 128)  # mm
 # Filament flushed at each color change, in mm3. A safe value for any two colors;
 # "Flushing volumes" > "Auto-calc" in Bambu Studio may find a lower one.
 FLUSH = 420
+
+
+def layer_top(z, layer_height):
+    """Return the top of the printed layer that ends nearest to height z."""
+    return FIRST_LAYER + round((z - FIRST_LAYER) / layer_height) * layer_height
 
 
 def slab(solid, z0, z1):
@@ -44,7 +53,7 @@ def to_mesh(solid):
     return mesh
 
 
-def project_settings(colors):
+def project_settings(colors, layer_height):
     """Return the project settings for a list of filament colors."""
     n = len(colors)
     return {
@@ -52,7 +61,7 @@ def project_settings(colors):
         "name": "project_settings",
         "version": APPLICATION.split("-")[1],
         "printer_settings_id": PRINTER,
-        "print_settings_id": PROCESS,
+        "print_settings_id": PROCESSES[layer_height],
         "filament_settings_id": [FILAMENT] * n,
         "filament_colour": colors,
         # No changes from the presets: process, each filament, printer.
@@ -68,7 +77,7 @@ def project_settings(colors):
     }
 
 
-def write_bambu_3mf(parts, colors, path):
+def write_bambu_3mf(parts, colors, path, layer_height=0.2):
     """Write one object whose parts are assigned to filaments 1, 2, 3...
 
     parts maps names to meshes, and colors maps the same names to "#RRGGBB".
@@ -161,7 +170,7 @@ def write_bambu_3mf(parts, colors, path):
         ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
         "</Relationships>\n"
     )
-    settings = project_settings([colors[name] for name in parts])
+    settings = project_settings([colors[name] for name in parts], layer_height)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", types)
         z.writestr("_rels/.rels", rels)

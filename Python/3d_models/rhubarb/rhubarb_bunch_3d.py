@@ -26,7 +26,7 @@ or, with --one-color, this instead of the 3mf:
 
 In the 3-color leaves the fronts are dark, the backs light and the thin veins
 red. The colors are stacked by height, so a multi-filament printer swaps only
-twice.
+twice. They fit 0.12 mm layers; for 0.2 mm ones add --layer-height 0.2.
 
 Reuses the geometry helpers of rhubarb_3d.py (same folder).
 """
@@ -43,7 +43,7 @@ import rhubarb_3d as rhubarb
 
 # The folder above this one holds the 3mf writer.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bambu_3mf import slab, to_mesh, write_bambu_3mf  # noqa: E402
+from bambu_3mf import PROCESSES, layer_top, slab, to_mesh, write_bambu_3mf  # noqa: E402
 
 # ---- Things you may want to tweak (mm) ----
 PX_PER_MM = 15.0  # drawing pixels per mm; lower makes the whole model bigger
@@ -53,10 +53,13 @@ HOLE = 3.0  # diameter of the hanging hole
 HOLE_AT = (708, 268)  # position of the hole, in drawing pixels
 GRID = 0.2  # surface resolution
 
-# The 3-color leaves; heights are whole 0.2 mm layers.
-DARK_TOP = 3.0  # dark green up to here, light green above
-LIGHT_TOP = 4.2  # light green up to here, red veins above
-RED_TOP = 4.6
+# The 3-color leaves. Colors change between layers, so the heights depend on the
+# layer height it will be printed with.
+LAYER_HEIGHT = 0.12  # the default; --layer-height changes it
+DARK_TOP = 3.0  # dark green up to about here, light green above
+LIGHT = 0.72  # light green at its thickest
+LIGHT_MIN = 0.36  # and at its thinnest; less lets the dark green show through
+RED_LAYERS = 2  # thin veins, on top of the light green
 DARK_EDGE = 0.3  # width of the dark line around the light green
 THIN_VEIN = 0.64  # slicers may drop lines thinner than about 0.6
 COLORS = {"dark": "#1F5A2A", "light": "#7DBB4A", "red": "#C8203C"}
@@ -596,23 +599,32 @@ def make_green(red_outline):
     return (grid.solid(top, outline) ^ body) - hanging_hole(big, red_outline)
 
 
-def make_green_3color(red_outline):
+def color_tops(layer_height):
+    """Return the heights where dark green, light green and red end."""
+    dark = layer_top(DARK_TOP, layer_height)
+    light = dark + round(LIGHT / layer_height) * layer_height
+    return dark, light, light + RED_LAYERS * layer_height
+
+
+def make_green_3color(red_outline, dark_top, light_top, red_top):
     """Return the leaves for printing in dark green, light green and red.
 
-    Same drawing as make_green, but fronts of leaves stay below DARK_TOP, backs
-    end between there and LIGHT_TOP, and only thin veins rise above that.
+    Same drawing as make_green, but fronts of leaves stay below dark_top, backs
+    end between there and light_top, and only thin veins rise above that.
     """
     outline, big, back, right, _ = leaf_shapes()
     grid = Grid(outline.bounds)
     red = grid.dist(red_outline)
     sunken = grid.dist(curves(FRONT_LINES))
     crinkle = crinkles(grid)
+    low = dark_top + LIGHT_MIN
+    relief = light_top - low
 
     # Leaves at the sides: left ones from the front, right one from behind.
     front = 1.9 + 0.75 * bulge(np.minimum(red, sunken), 3) - 0.4 * groove(sunken, 0.45)
     front = 1.5 + (front - 1.5) * bulge(grid.dist(outline.exterior), 1.4)
     front -= 0.5 * groove(grid.dist(big), 0.8)
-    behind = 3.5 + 0.45 * bulge(grid.dist(curves(RED_RIGHT_LINES)), 3)
+    behind = low + relief * (0.1 + 0.6 * bulge(grid.dist(curves(RED_RIGHT_LINES)), 3))
     side = np.where(grid.dist(right) == 0, behind, front + 0.1 * crinkle)
 
     # Fronts of the middle leaves.
@@ -621,13 +633,13 @@ def make_green_3color(red_outline):
     border = 2.1 + 0.6 * outward + 0.2 * outward * np.sin(2 * np.pi * along / 5.5)
     border -= 0.4 * groove(sunken, 0.45)
     border = 1.8 + (border - 1.8) * bulge(grid.dist(big.exterior), 1.4)
-    border = np.minimum(border, DARK_TOP - 0.1)
+    border = np.minimum(border, dark_top - 0.1)
 
     # Backs of the middle leaves.
     ribs = grid.dist(curves(RED_LINES))
-    panel = 3.45 + 0.6 * bulge(np.minimum(red, ribs), 3.2) + 0.12 * crinkle
-    panel = 3.4 + (panel - 3.4) * bulge(grid.dist(back.exterior), 1.0)
-    panel = np.minimum(panel, LIGHT_TOP)
+    panel = 0.1 + 0.75 * bulge(np.minimum(red, ribs), 3.2) + 0.15 * crinkle
+    panel *= bulge(grid.dist(back.exterior), 1.0)
+    panel = low + relief * np.clip(panel, 0, 1)
 
     top = np.where(
         grid.dist(back) == 0, panel, np.where(grid.dist(big) == 0, border, side)
@@ -644,10 +656,10 @@ def make_green_3color(red_outline):
     veins = curves([*RED_LINES, *RED_RIGHT_LINES]).buffer(THIN_VEIN / 2)
     veins = veins.intersection(light).buffer(-0.2).buffer(0.2)
 
-    body = rhubarb.extrude(outline, 0, FLOOR) + rhubarb.extrude(upper, 0, DARK_TOP)
+    body = rhubarb.extrude(outline, 0, FLOOR) + rhubarb.extrude(upper, 0, dark_top)
     body += rhubarb.extrude(light, 0, 20)
     solid = grid.solid(top, outline) ^ body
-    solid += rhubarb.extrude(veins, DARK_TOP - 0.1, RED_TOP)
+    solid += rhubarb.extrude(veins, dark_top - 0.1, red_top)
     return solid - hanging_hole(big, red_outline)
 
 
@@ -663,12 +675,23 @@ def main():
         action="store_true",
         help="write plain green leaves instead of the 3-color ones",
     )
+    parser.add_argument(
+        "--layer-height",
+        type=float,
+        choices=sorted(PROCESSES),
+        default=LAYER_HEIGHT,
+        help="mm, for the 3-color leaves (default: %(default)s)",
+    )
     args = parser.parse_args()
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
 
     red, red_outline = make_red()
-    green = (make_green if args.one_color else make_green_3color)(red_outline)
+    dark_top, light_top, red_top = color_tops(args.layer_height)
+    if args.one_color:
+        green = make_green(red_outline)
+    else:
+        green = make_green_3color(red_outline, dark_top, light_top, red_top)
     overlap = (red.translate((0, 0, FLOOR + 0.01)) ^ green).volume()
     if overlap > 0.01:
         raise ValueError(f"parts collide when assembled ({overlap:.2f} mm3)")
@@ -681,12 +704,12 @@ def main():
         rhubarb.save(green, out / "rhubarb_bunch_green.stl")
         return
     layers = {
-        "dark": to_mesh(slab(green, 0, DARK_TOP)),
-        "light": to_mesh(slab(green, DARK_TOP, LIGHT_TOP)),
-        "red": to_mesh(slab(green, LIGHT_TOP, 30)),
+        "dark": to_mesh(slab(green, 0, dark_top)),
+        "light": to_mesh(slab(green, dark_top, light_top)),
+        "red": to_mesh(slab(green, light_top, 30)),
     }
     path = out / "rhubarb_bunch_green_3color.3mf"
-    write_bambu_3mf(layers, COLORS, path)
+    write_bambu_3mf(layers, COLORS, path, args.layer_height)
     volumes = ", ".join(f"{n} {m.volume / 1000:.2f}" for n, m in layers.items())
     print(f"{path}  {volumes} cm3")
 
