@@ -8,7 +8,9 @@ Importing the logo SVG into a slicer tessellates its curves coarsely, so the cou
 
 ## Usage
 
-With [uv](https://docs.astral.sh/uv/) (installs build123d automatically from the inline script metadata):
+The script uses `bambu_3mf.py` from the folder above, so keep the two together.
+
+With [uv](https://docs.astral.sh/uv/) (installs the dependencies automatically from the inline script metadata):
 
 ```bash
 uv run bigfix_logo_3d.py --diameter 40
@@ -17,7 +19,7 @@ uv run bigfix_logo_3d.py --diameter 40
 Or with pip:
 
 ```bash
-pip install build123d
+pip install build123d manifold3d trimesh
 python bigfix_logo_3d.py --diameter 40
 ```
 
@@ -39,7 +41,7 @@ python bigfix_logo_3d.py --diameter 40
 
 For `--diameter 40` with default proportions, written to `out/` (double-sided files end in `_double`, for example `bigfix_logo_devsite_40mm_double.3mf`):
 
-- `bigfix_logo_devsite_40mm.3mf` - **use this for printing.** One object made of three parts, already assigned to filaments 1, 2 and 3. Uses ~600 segments per circle.
+- `bigfix_logo_devsite_40mm.3mf` - **use this for printing.** One object made of three parts, already assigned to filaments 1, 2 and 3 with their colours set. Uses ~600 segments per circle.
 - `bigfix_logo_devsite_40mm.step` - the same three solids with exact arcs, for CAD. Slicers ignore STEP colours, so every part imports on filament 1.
 - `bigfix_logo_devsite_40mm_{white,blue,green}.stl` - one mesh per colour.
 
@@ -63,12 +65,12 @@ The three parts tile the coin exactly, with no overlaps:
 
 ## Printing in Bambu Studio
 
-1. Open or import the `.3mf` file. It loads as one object with three parts, each already on its own filament.
-   - If your project has fewer than 3 filaments, Bambu Studio adds the missing slots.
-   - Newer Bambu Studio versions may show a colour-mapping dialog. Accept it to match the parts to the filaments in your AMS.
-2. Set filaments 1, 2 and 3 to white, blue and green, or map them to your AMS slots.
+1. Open the `.3mf` file with **File > Open Project**. It loads as one object with three parts on filaments 1, 2 and 3, set to white, blue and green.
+2. Map the filaments to your AMS slots when you send the print.
 
-Bambu Studio ignores the material colours in a standard 3MF. So the script also writes `Metadata/model_settings.config`, which is the file Bambu itself uses to store each part's filament (`extruder`).
+The project selects a P1S with a 0.4 mm nozzle, the 0.12 mm High Quality process, Bambu PLA Basic and the textured PEI plate. For another printer, change these after opening the file, or edit the names at the top of `bambu_3mf.py`.
+
+Bambu Studio only takes filaments and colours from a 3MF that is marked as one of its own projects. So `bambu_3mf.py` writes a small project: `Metadata/model_settings.config` holds each part's filament (`extruder`), and `Metadata/project_settings.config` holds the colours and preset names. If you import the file into an open project instead, that project's colours are kept.
 
 To use the STEP or STLs instead, add the parts to one object and change each part's filament by hand.
 

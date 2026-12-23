@@ -30,9 +30,11 @@ FILAMENT = "Bambu PLA Basic @BBL P1S 0.4 nozzle"
 PLATE = "Textured PEI Plate"
 PLATE_CENTER = (128, 128)  # mm
 
-# Filament flushed at each color change, in mm3. A safe value for any two colors;
-# "Flushing volumes" > "Auto-calc" in Bambu Studio may find a lower one.
-FLUSH = 420
+# Filament flushed at each color change, in mm3: this much, plus up to FLUSH_LIGHTER
+# for going from black to white, as dark colors tint light ones. These are estimates
+# on the safe side; "Flushing volumes" > "Auto-calc" in Bambu Studio may find less.
+FLUSH = 350
+FLUSH_LIGHTER = 500
 
 
 def layer_top(z, layer_height):
@@ -53,6 +55,19 @@ def to_mesh(solid):
     return mesh
 
 
+def brightness(color):
+    """Return how light a "#RRGGBB" color looks, from 0 to 1."""
+    r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    return 0.3 * r + 0.59 * g + 0.11 * b
+
+
+def flush_volume(old, new):
+    if old == new:
+        return 0
+    lighter = max(0, brightness(new) - brightness(old))
+    return round(FLUSH + FLUSH_LIGHTER * lighter)
+
+
 def project_settings(colors, layer_height):
     """Return the project settings for a list of filament colors."""
     n = len(colors)
@@ -71,7 +86,7 @@ def project_settings(colors, layer_height):
         "filament_extruder_variant": ["Direct Drive Standard"] * n,
         "filament_map": ["1"] * n,
         "flush_volumes_matrix": [
-            "0" if a == b else str(FLUSH) for a in range(n) for b in range(n)
+            str(flush_volume(old, new)) for old in colors for new in colors
         ],
         "curr_bed_type": PLATE,
     }

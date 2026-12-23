@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["build123d>=0.13"]
+# dependencies = ["build123d>=0.13", "manifold3d>=3.5", "trimesh"]
 # ///
 """
 Generate a 3D printable, multi-colour BigFix logo coin with true-arc circles.
@@ -28,8 +28,9 @@ instead. --dot-raise raises the green dot on the upward face, so it works
 double-sided or --face-up, but not single-sided face-down.
 
 Outputs:
-    .3mf  Bambu Studio ready: one object, three parts pre-assigned to
-          filaments 1 (white), 2 (blue), 3 (green), ~600 segments per circle
+    .3mf  Bambu Studio project: one object, three parts pre-assigned to
+          filaments 1 (white), 2 (blue), 3 (green) with their colours set,
+          for a P1S at 0.12 mm layers; ~600 segments per circle
     .step exact arcs for CAD (slicers ignore STEP colours/filaments)
     _<colour>.stl one mesh per colour
 
@@ -38,10 +39,10 @@ Usage:
 """
 
 import argparse
-import zipfile
+import sys
 from pathlib import Path
-from xml.sax.saxutils import quoteattr
 
+import trimesh
 from build123d import (
     Box,
     Color,
@@ -52,6 +53,12 @@ from build123d import (
     export_step,
     export_stl,
 )
+
+# The folder above this one holds the 3mf writer.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bambu_3mf import write_bambu_3mf  # noqa: E402
+
+LAYER_HEIGHT = 0.12  # mm; picks the process preset named in the 3mf
 
 # Feature sizes as fractions of the outer radius.
 PROPORTIONS = {
@@ -152,97 +159,7 @@ def mesh(shape, angular_deflection):
         a, b, c = remap[a], remap[b], remap[c]
         if a != b and b != c and a != c:
             triangles.append((a, b, c))
-    return points, triangles
-
-
-def write_bambu_3mf(parts, path, angular_deflection, object_name="bigfix_logo"):
-    """Write a 3MF that Bambu Studio / OrcaSlicer load as one multi-part object.
-
-    Bambu ignores 3MF base materials, so the filament for each part is set in
-    Metadata/model_settings.config (read even for 3MFs from other tools).
-    An m:colorgroup is also included; newer Bambu Studio versions use it to
-    suggest matching filament colours, older ones ignore it.
-    """
-    names = list(parts)
-    group_id = 1
-    part_ids = {name: i + 2 for i, name in enumerate(names)}
-    assembly_id = len(names) + 2
-
-    model = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<model unit="millimeter" xml:lang="en-US"'
-        ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"'
-        ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
-        f' <metadata name="Title">{object_name}</metadata>',
-        ' <metadata name="Application">bigfix_logo_3d.py</metadata>',
-        " <resources>",
-        f'  <m:colorgroup id="{group_id}">',
-        *(f'   <m:color color="{COLORS[n]}FF"/>' for n in names),
-        "  </m:colorgroup>",
-    ]
-    for pindex, name in enumerate(names):
-        points, triangles = mesh(parts[name], angular_deflection)
-        model += [
-            f'  <object id="{part_ids[name]}" name="{name}" type="model"'
-            f' pid="{group_id}" pindex="{pindex}">',
-            "   <mesh>",
-            "    <vertices>",
-            *(f'     <vertex x="{x:g}" y="{y:g}" z="{z:g}"/>' for x, y, z in points),
-            "    </vertices>",
-            "    <triangles>",
-            *(f'     <triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles),
-            "    </triangles>",
-            "   </mesh>",
-            "  </object>",
-        ]
-    model += [
-        f'  <object id="{assembly_id}" name="{object_name}" type="model">',
-        "   <components>",
-        *(f'    <component objectid="{part_ids[n]}"/>' for n in names),
-        "   </components>",
-        "  </object>",
-        " </resources>",
-        f' <build><item objectid="{assembly_id}"/></build>',
-        "</model>",
-    ]
-
-    config = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        "<config>",
-        f' <object id="{assembly_id}">',
-        f'  <metadata key="name" value={quoteattr(object_name)}/>',
-        '  <metadata key="extruder" value="1"/>',
-    ]
-    for filament, name in enumerate(names, start=1):
-        config += [
-            f'  <part id="{part_ids[name]}" subtype="normal_part">',
-            f'   <metadata key="name" value={quoteattr(name)}/>',
-            f'   <metadata key="extruder" value="{filament}"/>',
-            "  </part>",
-        ]
-    config += [" </object>", "</config>"]
-
-    content_types = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels"'
-        ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="model"'
-        ' ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
-        "</Types>\n"
-    )
-    rels = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Target="/3D/3dmodel.model" Id="rel0"'
-        ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
-        "</Relationships>\n"
-    )
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", content_types)
-        z.writestr("_rels/.rels", rels)
-        z.writestr("3D/3dmodel.model", "\n".join(model) + "\n")
-        z.writestr("Metadata/model_settings.config", "\n".join(config) + "\n")
+    return trimesh.Trimesh(points, triangles, process=False)
 
 
 def main():
@@ -318,7 +235,10 @@ def main():
     assembly = Compound(label="bigfix_logo", children=list(parts.values()))
     export_step(assembly, f"{stem}.step")
 
-    write_bambu_3mf(parts, f"{stem}.3mf", args.angular_deflection)
+    meshes = {
+        name: mesh(shape, args.angular_deflection) for name, shape in parts.items()
+    }
+    write_bambu_3mf(meshes, COLORS, Path(f"{stem}.3mf"), LAYER_HEIGHT)
 
     for name, shape in parts.items():
         export_stl(
