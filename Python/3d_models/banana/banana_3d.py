@@ -23,14 +23,16 @@ Writes (units: mm), flat on the bed and support-free:
 """
 
 import sys
-import zipfile
 from pathlib import Path
 
 import numpy as np
 import shapely
-import trimesh
 from manifold3d import CrossSection, Manifold, Mesh
 from shapely.geometry import LineString, Point, Polygon
+
+# The folder above this one holds the 3mf writer.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bambu_3mf import slab, to_mesh, write_bambu_3mf  # noqa: E402
 
 # ---- Things you may want to tweak (mm) ----
 PX_PER_MM = 13.5  # drawing pixels per mm; lower makes the whole model bigger
@@ -356,100 +358,6 @@ def make_solid():
     return field ^ Manifold.extrude(CrossSection(rings), 20)
 
 
-def slab(solid, z0, z1):
-    """The part of a solid between two heights."""
-    return solid ^ Manifold.cube((400, 400, z1 - z0)).translate((-200, -200, z0))
-
-
-def to_mesh(solid):
-    m = solid.simplify(0.01).to_mesh()
-    mesh = trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts)
-    if not mesh.is_watertight:
-        raise ValueError("a part is not watertight")
-    return mesh
-
-
-def write_bambu_3mf(parts, path):
-    """Write one object whose parts are already assigned to filaments 1, 2, 3...
-
-    Bambu Studio and OrcaSlicer read the filament of each part from
-    Metadata/model_settings.config; the colors are only a hint for matching.
-    """
-    ids = {name: i + 2 for i, name in enumerate(parts)}
-    whole = len(parts) + 2
-    model = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<model unit="millimeter" xml:lang="en-US"'
-        ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"'
-        ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
-        ' <metadata name="Application">banana_3d.py</metadata>',
-        " <resources>",
-        '  <m:colorgroup id="1">',
-        *(f'   <m:color color="{COLORS[name]}FF"/>' for name in parts),
-        "  </m:colorgroup>",
-    ]
-    for index, (name, mesh) in enumerate(parts.items()):
-        model += [
-            f'  <object id="{ids[name]}" name="{name}" type="model" pid="1" pindex="{index}">',
-            "   <mesh>",
-            "    <vertices>",
-            *(
-                f'     <vertex x="{x:.5g}" y="{y:.5g}" z="{z:.5g}"/>'
-                for x, y, z in mesh.vertices
-            ),
-            "    </vertices>",
-            "    <triangles>",
-            *(f'     <triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces),
-            "    </triangles>",
-            "   </mesh>",
-            "  </object>",
-        ]
-    model += [
-        f'  <object id="{whole}" name="banana" type="model">',
-        "   <components>",
-        *(f'    <component objectid="{ids[name]}"/>' for name in parts),
-        "   </components>",
-        "  </object>",
-        " </resources>",
-        f' <build><item objectid="{whole}"/></build>',
-        "</model>",
-    ]
-    config = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        "<config>",
-        f' <object id="{whole}">',
-        '  <metadata key="name" value="banana"/>',
-        '  <metadata key="extruder" value="1"/>',
-    ]
-    for filament, name in enumerate(parts, start=1):
-        config += [
-            f'  <part id="{ids[name]}" subtype="normal_part">',
-            f'   <metadata key="name" value="{name}"/>',
-            f'   <metadata key="extruder" value="{filament}"/>',
-            "  </part>",
-        ]
-    config += [" </object>", "</config>"]
-    types = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels"'
-        ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="model"'
-        ' ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>\n'
-    )
-    rels = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Target="/3D/3dmodel.model" Id="rel0"'
-        ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>\n'
-    )
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", types)
-        z.writestr("_rels/.rels", rels)
-        z.writestr("3D/3dmodel.model", "\n".join(model) + "\n")
-        z.writestr("Metadata/model_settings.config", "\n".join(config) + "\n")
-
-
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "out"
     out.mkdir(parents=True, exist_ok=True)
@@ -465,10 +373,12 @@ def main():
             "brown": to_mesh(slab(solid, CREAM_TOP, BROWN_TOP)),
             "yellow": yellow,
         },
+        COLORS,
         out / "banana_3color.3mf",
     )
     write_bambu_3mf(
         {"cream": to_mesh(slab(solid, 0, BROWN_TOP)), "yellow": yellow},
+        COLORS,
         out / "banana_2color.3mf",
     )
     print(f"{out}  {np.round(whole.extents, 1)} mm  {whole.volume / 1000:.1f} cm3")
