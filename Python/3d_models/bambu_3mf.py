@@ -68,7 +68,7 @@ def flush_volume(old, new):
     return round(FLUSH + FLUSH_LIGHTER * lighter)
 
 
-def project_settings(colors, layer_height):
+def project_settings(colors, layer_height, filament):
     """Return the project settings for a list of filament colors."""
     n = len(colors)
     return {
@@ -77,7 +77,7 @@ def project_settings(colors, layer_height):
         "version": APPLICATION.split("-")[1],
         "printer_settings_id": PRINTER,
         "print_settings_id": PROCESSES[layer_height],
-        "filament_settings_id": [FILAMENT] * n,
+        "filament_settings_id": [filament] * n,
         "filament_colour": colors,
         # No changes from the presets: process, each filament, printer.
         "different_settings_to_system": [""] * (n + 2),
@@ -92,10 +92,11 @@ def project_settings(colors, layer_height):
     }
 
 
-def write_bambu_3mf(parts, colors, path, layer_height=0.2):
+def write_bambu_3mf(parts, colors, path, layer_height=0.2, filament=FILAMENT):
     """Write one object whose parts are assigned to filaments 1, 2, 3...
 
     parts maps names to meshes, and colors maps the same names to "#RRGGBB".
+    filament is the name of the filament preset that all of them use.
     """
     ids = {name: i + 2 for i, name in enumerate(parts)}
     whole = len(parts) + 2
@@ -150,11 +151,11 @@ def write_bambu_3mf(parts, colors, path, layer_height=0.2):
         f'  <metadata key="name" value="{path.stem}"/>',
         '  <metadata key="extruder" value="1"/>',
     ]
-    for filament, name in enumerate(parts, start=1):
+    for number, name in enumerate(parts, start=1):
         config += [
             f'  <part id="{ids[name]}" subtype="normal_part">',
             f'   <metadata key="name" value="{name}"/>',
-            f'   <metadata key="extruder" value="{filament}"/>',
+            f'   <metadata key="extruder" value="{number}"/>',
             "  </part>",
         ]
     config += [
@@ -185,7 +186,9 @@ def write_bambu_3mf(parts, colors, path, layer_height=0.2):
         ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
         "</Relationships>\n"
     )
-    settings = project_settings([colors[name] for name in parts], layer_height)
+    settings = project_settings(
+        [colors[name] for name in parts], layer_height, filament
+    )
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", types)
         z.writestr("_rels/.rels", rels)

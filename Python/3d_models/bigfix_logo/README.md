@@ -8,7 +8,7 @@ Importing the logo SVG into a slicer tessellates its curves coarsely, so the cou
 
 ## Usage
 
-The script uses `bambu_3mf.py` from the folder above, so keep the two together.
+The scripts use `bigfix_logo_shared.py` from this folder and `bambu_3mf.py` from the folder above, so keep them together.
 
 With [uv](https://docs.astral.sh/uv/) (installs the dependencies automatically from the inline script metadata):
 
@@ -75,6 +75,28 @@ Bambu Studio only takes filaments and colours from a 3MF that is marked as one o
 To use the STEP or STLs instead, add the parts to one object and change each part's filament by hand.
 
 OrcaSlicer is a fork of Bambu Studio and reads the same `model_settings.config`, but this hasn't been tested.
+
+## Stamp
+
+`bigfix_logo_stamp_3d.py` makes a one-piece hand stamp of the logo, for use with an ink pad:
+
+```bash
+uv run bigfix_logo_stamp_3d.py --diameter 46
+```
+
+The ring and the dot are raised and take the ink. The face is mirrored, so the logo reads correctly on paper. An arrow sunk into the end of the grip points to the top of the logo.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--diameter` | `46` | Diameter of the printed logo in mm (at least 20) |
+| `--relief` | `3` | How far the logo stands out in mm; deep enough that a soft ink pad does not reach the parts in between |
+| `--grip` | `14` | Length of the straight part of the grip in mm |
+
+`--proportions`, `--angular-deflection` and `--out` work as above.
+
+The `.3mf` is a Bambu Studio project for a P1S with Bambu TPU for AMS and 0.2 mm layers. Print it as it loads, standing on the grip with the face up. It needs no supports, and the face doesn't pick up the texture of the build plate.
+
+TPU for AMS is harder than the rubber of a normal stamp. Put a few sheets of paper or a thin foam mat under the page to help the whole ring make contact.
 
 ## Geometry
 

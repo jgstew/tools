@@ -42,48 +42,15 @@ import argparse
 import sys
 from pathlib import Path
 
-import trimesh
-from build123d import (
-    Box,
-    Color,
-    Compound,
-    Cylinder,
-    Pos,
-    Rot,
-    export_step,
-    export_stl,
-)
+from build123d import Color, Compound, Pos, Rot, export_step, export_stl
+
+from bigfix_logo_shared import COLORS, PROPORTIONS, disc, logo_face, mesh
 
 # The folder above this one holds the 3mf writer.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bambu_3mf import write_bambu_3mf  # noqa: E402
 
 LAYER_HEIGHT = 0.12  # mm; picks the process preset named in the 3mf
-
-# Feature sizes as fractions of the outer radius.
-PROPORTIONS = {
-    # BigFix_logo_DevSite.svg (default): clean circles + rectangle
-    "devsite": {
-        "counter": 70 / 128,
-        "dot": 32 / 128,
-        "slot_l": -70 / 128,
-        "slot_r": -32 / 128,
-    },
-    # bigfix.svg (Bezier counter, measured): bigger counter/dot, wider slot
-    "bigfix-svg": {
-        "counter": 2.986 / 5.29,
-        "dot": 1.382 / 5.29,
-        "slot_l": -2.986 / 5.29,
-        "slot_r": -1.076 / 5.29,
-    },
-}
-
-# Part name -> display colour. Order sets the filament number (1, 2, 3).
-COLORS = {
-    "white": "#FFFFFF",
-    "blue": "#0045D9",
-    "green": "#ABC450",  # BigFix green
-}
 
 
 def build(diameter, base, top, dot_raise, proportions, layout="double"):
@@ -94,28 +61,10 @@ def build(diameter, base, top, dot_raise, proportions, layout="double"):
         "face-down"  face (at z=0) + white base
         "face-up"    white base (at z=0) + face
     """
-    p = PROPORTIONS[proportions]
     R = diameter / 2
-    r_counter = R * p["counter"]
-    r_dot = R * p["dot"]
-    slot_w = R * (p["slot_r"] - p["slot_l"])
-    slot_cx = R * (p["slot_l"] + p["slot_r"]) / 2
-
-    def disc(r, h, z0):
-        # Cylinder is centred on its height by default; shift so it spans z0..z0+h.
-        return Pos(0, 0, z0 + h / 2) * Cylinder(r, h)
 
     def face(z0, raise_=0.0):
-        """One logo face layer spanning z0..z0+top, reading as a "b" from above."""
-        # The "b" counter: hole + stem slot (from centre straight up past the edge, +Y).
-        slot = Pos(slot_cx, R / 2 + 0.5, z0 + top / 2) * Box(slot_w, R + 1, top)
-        counter = disc(r_counter, top, z0) + slot
-        dot = disc(r_dot, top + raise_, z0)
-        return {
-            "white": (counter & disc(R, top, z0)) - dot,
-            "blue": disc(R, top, z0) - counter,
-            "green": dot,
-        }
+        return logo_face(diameter, top, z0, proportions, raise_)
 
     def flipped(shape, height):
         # Turn over (a rotation, not a mirror, so the logo still reads correctly
@@ -141,25 +90,6 @@ def build(diameter, base, top, dot_raise, proportions, layout="double"):
         hex_rgb = COLORS[name].lstrip("#")
         shape.color = Color(*(int(hex_rgb[i : i + 2], 16) / 255 for i in (0, 2, 4)))
     return parts
-
-
-def mesh(shape, angular_deflection):
-    """Tessellate a solid into shared vertices + triangles (watertight)."""
-    verts, tris = shape.tessellate(0.001, angular_deflection)
-    # tessellate() repeats vertices on every face; weld them so edges are shared.
-    index, points, remap = {}, [], []
-    for v in verts:
-        key = (round(v.X, 6), round(v.Y, 6), round(v.Z, 6))
-        if key not in index:
-            index[key] = len(points)
-            points.append(key)
-        remap.append(index[key])
-    triangles = []
-    for a, b, c in tris:
-        a, b, c = remap[a], remap[b], remap[c]
-        if a != b and b != c and a != c:
-            triangles.append((a, b, c))
-    return trimesh.Trimesh(points, triangles, process=False)
 
 
 def main():
