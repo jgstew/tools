@@ -2,9 +2,12 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "shapely>=2", "manifold3d>=3.5", "trimesh"]
 # ///
-"""Generate a two-part, two-color 3D printable bunch of rhubarb.
+"""Generate a two-part 3D printable bunch of rhubarb, with a choice of leaf colors.
 
-    uv run rhubarb_bunch_3d.py [output_dir]   (default: ./out)
+    uv run rhubarb_bunch_3d.py [output_dir]               3-color leaves
+    uv run rhubarb_bunch_3d.py --one-color [output_dir]   plain green leaves
+
+The default output_dir is ./out.
 
 A layered relief. Two big leaves in the middle are seen from behind, curving
 away from the thin gap between them; the fronts of the same leaves show as a
@@ -13,18 +16,29 @@ bundle of crossed stalks. A hole near the top lets it hang as an ornament.
 
 Backs of leaves have raised veins and fronts have sunken ones, as on real ones.
 
-Writes two STLs (units: mm), each flat on the bed and support-free:
-  rhubarb_bunch_red.stl    - stalks and main veins, in one piece
-  rhubarb_bunch_green.stl  - leaves, with a pocket the red part glues into
+Writes two files (units: mm), each part flat on the bed and support-free:
+  rhubarb_bunch_red.stl           - stalks and main veins, in one piece
+  rhubarb_bunch_green_3color.3mf  - leaves, with a pocket the red part glues
+                                    into; dark green, light green and red are
+                                    filaments 1, 2 and 3
+or, with --one-color, this instead of the 3mf:
+  rhubarb_bunch_green.stl         - leaves in one color, with the same pocket
+
+In the 3-color leaves the fronts are dark, the backs light and the thin veins
+red. The colors are stacked by height, so a multi-filament printer swaps only
+twice.
 
 Reuses the geometry helpers of rhubarb_3d.py (same folder).
 """
 
-import sys
+import argparse
+import zipfile
 from pathlib import Path
 
 import numpy as np
 import shapely
+import trimesh
+from manifold3d import Manifold
 from shapely.geometry import LineString, Point, Polygon
 
 import rhubarb_3d as rhubarb
@@ -36,6 +50,14 @@ FLOOR = 1.2  # green thickness left behind the red part
 HOLE = 3.0  # diameter of the hanging hole
 HOLE_AT = (708, 268)  # position of the hole, in drawing pixels
 GRID = 0.2  # surface resolution
+
+# The 3-color leaves; heights are whole 0.2 mm layers.
+DARK_TOP = 3.0  # dark green up to here, light green above
+LIGHT_TOP = 4.2  # light green up to here, red veins above
+RED_TOP = 4.6
+DARK_EDGE = 0.3  # width of the dark line around the light green
+THIN_VEIN = 0.64  # slicers may drop lines thinner than about 0.6
+COLORS = {"dark": "#1F5A2A", "light": "#7DBB4A", "red": "#C8203C"}
 
 # Shapes are drawn in pixels: x to the right, y down.
 ORIGIN = (780, 1000)
@@ -343,11 +365,25 @@ BACK_LINES = [
     [(862, 800), (920, 790), (955, 765)],
     [(850, 955), (910, 940), (960, 905)],
 ]
+# The same for the 3-color leaves, where it shows if a thin vein stops short of
+# the main vein it branches off: three of them start further down that vein.
+RED_LINES = [
+    [(724, 735), (746, 650), (752, 560), (742, 460), (690, 385)],
+    *BACK_LINES[1:6],
+    [(874, 630), (900, 592), (932, 578), (958, 596)],
+    BACK_LINES[7],
+    [(826, 936), (866, 948), (912, 938), (960, 905)],
+]
 RIGHT_LINES = [
     [(960, 1050), (1050, 1035), (1130, 1070), (1205, 1130)],
     [(1000, 1040), (1080, 990), (1135, 920), (1165, 830)],
     [(1090, 975), (1140, 980), (1190, 960)],
     [(1080, 1045), (1105, 1110), (1105, 1190)],
+]
+RED_RIGHT_LINES = [
+    *RIGHT_LINES[:2],
+    [(1100, 974), (1140, 980), (1190, 960)],
+    RIGHT_LINES[3],
 ]
 FRONT_LINES = [
     # Far left leaf.
@@ -488,21 +524,42 @@ def make_red():
     return grid.solid(top, outline), outline
 
 
-def make_green(red_outline):
+def leaf_shapes():
+    """Return outlines: all leaves, middle ones, their backs, right one, gap."""
     big, gap = blob(BIG_LEAF), blob(GAP)
     back = blob(BIG_BACK).intersection(big.buffer(-0.8)).difference(gap)
     big = big.difference(gap)
     right = blob(RIGHT_LEAF)
     leaves = shapely.union_all([big, blob(LEFT_LEAF), blob(LOW_LEAF), right])
     outline = leaves.buffer(0.4).buffer(-0.8).buffer(0.4).difference(gap)
-    grid = Grid(outline.bounds)
+    return outline, big, back, right, gap
+
+
+def crinkles(grid):
     x, y = grid.x, grid.y
+    return np.sin(1.3 * x + 1.4 * np.sin(0.7 * y)) * np.sin(
+        1.2 * y + 1.2 * np.sin(0.8 * x)
+    )
+
+
+def hanging_hole(big, red_outline):
+    hole = Point(mm([HOLE_AT])[0]).buffer(HOLE / 2)
+    rim = min(hole.distance(big.exterior), hole.distance(red_outline))
+    if not big.contains(hole) or rim < 1.8:
+        raise ValueError(
+            f"only {rim:.2f} mm left around the hanging hole; move HOLE_AT"
+        )
+    return rhubarb.extrude(hole, -1, 20)
+
+
+def make_green(red_outline):
+    """Return the leaves for printing in one color."""
+    outline, big, back, right, gap = leaf_shapes()
+    grid = Grid(outline.bounds)
     red, to_gap = grid.dist(red_outline), grid.dist(gap)
     sunken = grid.dist(curves(FRONT_LINES))
     raised = grid.dist(curves(RIGHT_LINES))
-    crinkle = np.sin(1.3 * x + 1.4 * np.sin(0.7 * y)) * np.sin(
-        1.2 * y + 1.2 * np.sin(0.8 * x)
-    )
+    crinkle = crinkles(grid)
 
     # Leaves at the sides, lowest: left ones from the front, right one from behind.
     front = 2.1 + 0.9 * bulge(np.minimum(red, sunken), 3) - 0.4 * groove(sunken, 0.45)
@@ -533,28 +590,197 @@ def make_green(red_outline):
 
     # Opening the shape by 0.45 mm drops slivers too thin to print.
     upper = outline.difference(red_outline.buffer(CLEARANCE)).buffer(-0.45).buffer(0.45)
-    hole = Point(mm([HOLE_AT])[0]).buffer(HOLE / 2)
-    rim = min(hole.distance(big.exterior), hole.distance(red_outline))
-    if not big.contains(hole) or rim < 1.8:
-        raise ValueError(
-            f"only {rim:.2f} mm left around the hanging hole; move HOLE_AT"
-        )
     body = rhubarb.extrude(outline, 0, FLOOR) + rhubarb.extrude(upper, 0, 20)
-    return (grid.solid(top, outline) ^ body) - rhubarb.extrude(hole, -1, 20)
+    return (grid.solid(top, outline) ^ body) - hanging_hole(big, red_outline)
+
+
+def make_green_3color(red_outline):
+    """Return the leaves for printing in dark green, light green and red.
+
+    Same drawing as make_green, but fronts of leaves stay below DARK_TOP, backs
+    end between there and LIGHT_TOP, and only thin veins rise above that.
+    """
+    outline, big, back, right, _ = leaf_shapes()
+    grid = Grid(outline.bounds)
+    red = grid.dist(red_outline)
+    sunken = grid.dist(curves(FRONT_LINES))
+    crinkle = crinkles(grid)
+
+    # Leaves at the sides: left ones from the front, right one from behind.
+    front = 1.9 + 0.75 * bulge(np.minimum(red, sunken), 3) - 0.4 * groove(sunken, 0.45)
+    front = 1.5 + (front - 1.5) * bulge(grid.dist(outline.exterior), 1.4)
+    front -= 0.5 * groove(grid.dist(big), 0.8)
+    behind = 3.5 + 0.45 * bulge(grid.dist(curves(RED_RIGHT_LINES)), 3)
+    side = np.where(grid.dist(right) == 0, behind, front + 0.1 * crinkle)
+
+    # Fronts of the middle leaves.
+    along = shapely.line_locate_point(big.exterior, grid.pts)
+    outward = bulge(grid.dist(back), 4)
+    border = 2.1 + 0.6 * outward + 0.2 * outward * np.sin(2 * np.pi * along / 5.5)
+    border -= 0.4 * groove(sunken, 0.45)
+    border = 1.8 + (border - 1.8) * bulge(grid.dist(big.exterior), 1.4)
+    border = np.minimum(border, DARK_TOP - 0.1)
+
+    # Backs of the middle leaves.
+    ribs = grid.dist(curves(RED_LINES))
+    panel = 3.45 + 0.6 * bulge(np.minimum(red, ribs), 3.2) + 0.12 * crinkle
+    panel = 3.4 + (panel - 3.4) * bulge(grid.dist(back.exterior), 1.0)
+    panel = np.minimum(panel, LIGHT_TOP)
+
+    top = np.where(
+        grid.dist(back) == 0, panel, np.where(grid.dist(big) == 0, border, side)
+    )
+    top = np.maximum(top, FLOOR + 0.3)
+
+    # Opening a shape drops slivers too thin to print.
+    upper = outline.difference(red_outline.buffer(CLEARANCE)).buffer(-0.23).buffer(0.23)
+    light = back.buffer(-DARK_EDGE).union(right.difference(big.buffer(DARK_EDGE)))
+    light = light.intersection(outline.buffer(-DARK_EDGE)).intersection(upper)
+    light = light.buffer(-0.23).buffer(0.23)
+    # Leave out specks, such as the one between the veins at the tip of the gap.
+    light = shapely.union_all([p for p in shapely.get_parts(light) if p.area > 5])
+    veins = curves([*RED_LINES, *RED_RIGHT_LINES]).buffer(THIN_VEIN / 2)
+    veins = veins.intersection(light).buffer(-0.2).buffer(0.2)
+
+    body = rhubarb.extrude(outline, 0, FLOOR) + rhubarb.extrude(upper, 0, DARK_TOP)
+    body += rhubarb.extrude(light, 0, 20)
+    solid = grid.solid(top, outline) ^ body
+    solid += rhubarb.extrude(veins, DARK_TOP - 0.1, RED_TOP)
+    return solid - hanging_hole(big, red_outline)
+
+
+def slab(solid, z0, z1):
+    """The part of a solid between two heights."""
+    return solid ^ Manifold.cube((400, 400, z1 - z0)).translate((-200, -200, z0))
+
+
+def to_mesh(solid):
+    m = solid.simplify(0.01).to_mesh()
+    mesh = trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts)
+    if not mesh.is_watertight:
+        raise ValueError("a part is not watertight")
+    return mesh
+
+
+def write_bambu_3mf(parts, path):
+    """Write one object whose parts are already assigned to filaments 1, 2, 3...
+
+    Bambu Studio and OrcaSlicer read the filament of each part from
+    Metadata/model_settings.config; the colors are only a hint for matching.
+    """
+    ids = {name: i + 2 for i, name in enumerate(parts)}
+    whole = len(parts) + 2
+    model = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<model unit="millimeter" xml:lang="en-US"'
+        ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"'
+        ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
+        ' <metadata name="Application">rhubarb_bunch_3d.py</metadata>',
+        " <resources>",
+        '  <m:colorgroup id="1">',
+        *(f'   <m:color color="{COLORS[name]}FF"/>' for name in parts),
+        "  </m:colorgroup>",
+    ]
+    for index, (name, mesh) in enumerate(parts.items()):
+        model += [
+            f'  <object id="{ids[name]}" name="{name}" type="model" pid="1" pindex="{index}">',
+            "   <mesh>",
+            "    <vertices>",
+            *(
+                f'     <vertex x="{x:.8g}" y="{y:.8g}" z="{z:.8g}"/>'
+                for x, y, z in mesh.vertices
+            ),
+            "    </vertices>",
+            "    <triangles>",
+            *(f'     <triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces),
+            "    </triangles>",
+            "   </mesh>",
+            "  </object>",
+        ]
+    model += [
+        f'  <object id="{whole}" name="{path.stem}" type="model">',
+        "   <components>",
+        *(f'    <component objectid="{ids[name]}"/>' for name in parts),
+        "   </components>",
+        "  </object>",
+        " </resources>",
+        f' <build><item objectid="{whole}"/></build>',
+        "</model>",
+    ]
+    config = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        "<config>",
+        f' <object id="{whole}">',
+        f'  <metadata key="name" value="{path.stem}"/>',
+        '  <metadata key="extruder" value="1"/>',
+    ]
+    for filament, name in enumerate(parts, start=1):
+        config += [
+            f'  <part id="{ids[name]}" subtype="normal_part">',
+            f'   <metadata key="name" value="{name}"/>',
+            f'   <metadata key="extruder" value="{filament}"/>',
+            "  </part>",
+        ]
+    config += [" </object>", "</config>"]
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels"'
+        ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="model"'
+        ' ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>\n'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0"'
+        ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>\n'
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", "\n".join(model) + "\n")
+        z.writestr("Metadata/model_settings.config", "\n".join(config) + "\n")
 
 
 def main():
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "out"
+    parser = argparse.ArgumentParser(
+        description="Generate a 3D printable rhubarb bunch."
+    )
+    parser.add_argument(
+        "output_dir", nargs="?", type=Path, default=Path(__file__).parent / "out"
+    )
+    parser.add_argument(
+        "--one-color",
+        action="store_true",
+        help="write plain green leaves instead of the 3-color ones",
+    )
+    args = parser.parse_args()
+    out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
+
     red, red_outline = make_red()
-    green = make_green(red_outline)
+    green = (make_green if args.one_color else make_green_3color)(red_outline)
     overlap = (red.translate((0, 0, FLOOR + 0.01)) ^ green).volume()
     if overlap > 0.01:
         raise ValueError(f"parts collide when assembled ({overlap:.2f} mm3)")
     for name, solid in (("red", red), ("green", green)):
         if len(solid.decompose()) != 1:
             raise ValueError(f"the {name} part is in {len(solid.decompose())} pieces")
-        rhubarb.save(solid, out / f"rhubarb_bunch_{name}.stl")
+
+    rhubarb.save(red, out / "rhubarb_bunch_red.stl")
+    if args.one_color:
+        rhubarb.save(green, out / "rhubarb_bunch_green.stl")
+        return
+    layers = {
+        "dark": to_mesh(slab(green, 0, DARK_TOP)),
+        "light": to_mesh(slab(green, DARK_TOP, LIGHT_TOP)),
+        "red": to_mesh(slab(green, LIGHT_TOP, 30)),
+    }
+    path = out / "rhubarb_bunch_green_3color.3mf"
+    write_bambu_3mf(layers, path)
+    volumes = ", ".join(f"{n} {m.volume / 1000:.2f}" for n, m in layers.items())
+    print(f"{path}  {volumes} cm3")
 
 
 if __name__ == "__main__":
